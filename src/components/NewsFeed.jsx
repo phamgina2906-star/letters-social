@@ -6,7 +6,11 @@ function NewsFeed({
   totalPosts,
   hasActiveFilters,
   onResetFilters,
-  currentUser,
+  myProfile,
+  followedIds,
+  onViewAuthor,
+  onToggleFollow,
+  onOpenLightbox,
   onToggleLike,
   onToggleSave,
   onTogglePin,
@@ -14,7 +18,8 @@ function NewsFeed({
   onDeletePost,
   onAddComment,
   onDeleteComment,
-  onCopyPost
+  onCopyPost,
+  onNotify
 }) {
   useEffect(() => {
     console.log("NewsFeed: effect setup");
@@ -68,7 +73,11 @@ function NewsFeed({
           <PostCard
             key={post.id}
             post={post}
-            currentUser={currentUser}
+            myProfile={myProfile}
+            followedIds={followedIds}
+            onViewAuthor={onViewAuthor}
+            onToggleFollow={onToggleFollow}
+            onOpenLightbox={onOpenLightbox}
             onToggleLike={onToggleLike}
             onToggleSave={onToggleSave}
             onTogglePin={onTogglePin}
@@ -77,6 +86,7 @@ function NewsFeed({
             onAddComment={onAddComment}
             onDeleteComment={onDeleteComment}
             onCopyPost={onCopyPost}
+            onNotify={onNotify}
           />
         ))
       )}

@@ -1,37 +1,19 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { POST_CATEGORIES } from "../data/posts";
-
-const AVATAR_COLORS = [
-  "#2563eb",
-  "#0891b2",
-  "#059669",
-  "#d97706",
-  "#dc2626",
-  "#7c3aed",
-  "#db2777"
-];
-
-function getAvatarInfo(name = "Ẩn danh") {
-  const trimmed = name.trim() || "Ẩn danh";
-  const parts = trimmed.split(/\s+/);
-  const initials =
-    parts.length >= 2
-      ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
-      : trimmed.slice(0, 2).toUpperCase();
-
-  let hash = 0;
-  for (let i = 0; i < trimmed.length; i += 1) {
-    hash = trimmed.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const color = AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-  return { initials, color };
-}
+import { resolveAuthorProfile } from "../data/profiles";
+import { compressImageFile } from "../utils/image";
+import Avatar from "./Avatar";
 
 const MAX_EDIT_LENGTH = 280;
+const MAX_POST_IMAGES = 4;
 
 function PostCard({
   post,
-  currentUser,
+  myProfile,
+  followedIds = [],
+  onViewAuthor,
+  onToggleFollow,
+  onOpenLightbox,
   onToggleLike,
   onToggleSave,
   onTogglePin,
@@ -39,37 +21,79 @@ function PostCard({
   onDeletePost,
   onAddComment,
   onDeleteComment,
-  onCopyPost
+  onCopyPost,
+  onNotify
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(post.content);
   const [editCategory, setEditCategory] = useState(post.category || "Chia sẻ");
+  const [editImages, setEditImages] = useState(post.images || []);
   const [showComments, setShowComments] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [copied, setCopied] = useState(false);
+  const editImageInputRef = useRef(null);
 
-  const { initials, color } = getAvatarInfo(post.author);
+  const canModify = Boolean(post.isOwn || post.authorId === "me");
+  const authorProfile = resolveAuthorProfile(
+    post.authorId,
+    post.author,
+    myProfile,
+    canModify
+  );
+  const isFollowing = !canModify && followedIds.includes(authorProfile.id);
   const comments = post.comments || [];
-  const canModify = Boolean(post.isOwn);
+  const images = Array.isArray(post.images) ? post.images : [];
 
   function handleStartEdit() {
     if (!canModify) return;
-    setEditContent(post.content);
+    setEditContent(post.content || "");
     setEditCategory(post.category || "Chia sẻ");
+    setEditImages(Array.isArray(post.images) ? [...post.images] : []);
     setIsEditing(true);
   }
 
   function handleCancelEdit() {
     setIsEditing(false);
-    setEditContent(post.content);
+    setEditContent(post.content || "");
     setEditCategory(post.category || "Chia sẻ");
+    setEditImages(Array.isArray(post.images) ? [...post.images] : []);
+  }
+
+  async function handleEditAddImages(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+
+    const remaining = MAX_POST_IMAGES - editImages.length;
+    if (remaining <= 0) {
+      onNotify?.(`Mỗi bài viết chỉ đính kèm tối đa ${MAX_POST_IMAGES} ảnh.`);
+      return;
+    }
+
+    const selected = files.slice(0, remaining);
+    const nextImages = [];
+    for (const file of selected) {
+      try {
+        const compressed = await compressImageFile(file);
+        nextImages.push(compressed);
+      } catch (err) {
+        onNotify?.(err.message || "Không thể xử lý hình ảnh.");
+      }
+    }
+    if (nextImages.length > 0) {
+      setEditImages((prev) => [...prev, ...nextImages]);
+    }
+  }
+
+  function handleRemoveEditImage(idxToRemove) {
+    setEditImages((prev) => prev.filter((_, idx) => idx !== idxToRemove));
   }
 
   function handleSaveEdit(e) {
     e.preventDefault();
     const cleaned = editContent.trim();
-    if (!cleaned) return;
-    onEditPost(post.id, cleaned, editCategory);
+    if (!cleaned && editImages.length === 0) return;
+    onEditPost(post.id, cleaned, editCategory, editImages);
     setIsEditing(false);
   }
 
@@ -82,7 +106,7 @@ function PostCard({
   }
 
   function handleCopy() {
-    onCopyPost(post);
+    onCopyPost({ ...post, author: authorProfile.name });
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   }
@@ -92,7 +116,8 @@ function PostCard({
     const cleaned = commentText.trim();
     if (!cleaned) return;
     onAddComment(post.id, {
-      author: currentUser?.trim() || "Thành viên lớp",
+      authorId: "me",
+      author: myProfile?.name?.trim() || "Thành viên lớp",
       text: cleaned
     });
     setCommentText("");
@@ -102,24 +127,52 @@ function PostCard({
     <article className={`post-card ${post.pinned ? "is-pinned" : ""}`}>
       <div className="post-meta">
         <div className="post-author-group">
-          <div
-            className="avatar"
-            style={{ backgroundColor: color }}
-            aria-hidden="true"
-          >
-            {initials}
-          </div>
-          <div>
+          <Avatar
+            name={authorProfile.name}
+            src={authorProfile.avatar}
+            size="md"
+            onClick={() => onViewAuthor?.(authorProfile)}
+            title={`Xem thông tin của ${authorProfile.name}`}
+          />
+          <div className="author-info-block">
             <div className="author-line">
-              <strong>{post.author}</strong>
-              {canModify && <span className="own-badge">Của bạn</span>}
+              <button
+                type="button"
+                className="author-name-btn"
+                onClick={() => onViewAuthor?.(authorProfile)}
+                title={`Xem thông tin của ${authorProfile.name}`}
+              >
+                {authorProfile.name}
+              </button>
+
+              {canModify ? (
+                <span className="own-badge">Của bạn</span>
+              ) : (
+                <button
+                  type="button"
+                  className={`follow-btn follow-btn-xs ${
+                    isFollowing ? "is-following" : ""
+                  }`}
+                  onClick={() =>
+                    onToggleFollow?.(authorProfile.id, authorProfile.name)
+                  }
+                  aria-pressed={isFollowing}
+                >
+                  {isFollowing ? "✓ Đang theo dõi" : "+ Theo dõi"}
+                </button>
+              )}
+
               {post.category && <span className="tag-badge">{post.category}</span>}
               {post.pinned && <span className="pin-badge">📌 Đã ghim</span>}
             </div>
-            <span className="post-time">
-              {post.time}
-              {post.edited ? " • Đã chỉnh sửa" : ""}
-            </span>
+            <div className="post-submeta">
+              <span className="post-handle">@{authorProfile.handle}</span>
+              <span>•</span>
+              <span className="post-time">
+                {post.time}
+                {post.edited ? " • Đã chỉnh sửa" : ""}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -188,32 +241,111 @@ function PostCard({
               {editContent.length}/{MAX_EDIT_LENGTH}
             </span>
           </div>
+
           <textarea
             rows={3}
             maxLength={MAX_EDIT_LENGTH}
             value={editContent}
             onChange={(e) => setEditContent(e.target.value)}
             onKeyDown={handleEditKeyDown}
+            placeholder="Nhập nội dung bài viết..."
             autoFocus
           />
+
+          {editImages.length > 0 && (
+            <div className="composer-preview-grid edit-preview-grid">
+              {editImages.map((src, idx) => (
+                <div key={`edit-img-${idx}`} className="preview-thumb">
+                  <img src={src} alt={`Ảnh đính kèm ${idx + 1}`} />
+                  <button
+                    type="button"
+                    className="preview-remove-btn"
+                    onClick={() => handleRemoveEditImage(idx)}
+                    aria-label="Gỡ ảnh"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="edit-actions">
+            <input
+              ref={editImageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="sr-only"
+              onChange={handleEditAddImages}
+            />
             <button
               type="button"
-              className="btn-secondary"
-              onClick={handleCancelEdit}
+              className="btn-secondary btn-sm edit-add-img-btn"
+              onClick={() => editImageInputRef.current?.click()}
+              disabled={editImages.length >= MAX_POST_IMAGES}
             >
-              Hủy
+              📷 Thêm ảnh ({editImages.length}/{MAX_POST_IMAGES})
             </button>
-            <button
-              type="submit"
-              disabled={!editContent.trim()}
-            >
-              Lưu thay đổi
-            </button>
+
+            <div className="edit-submit-group">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleCancelEdit}
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={!editContent.trim() && editImages.length === 0}
+              >
+                Lưu thay đổi
+              </button>
+            </div>
           </div>
         </form>
       ) : (
-        <p className="post-content">{post.content}</p>
+        <>
+          {post.content && <p className="post-content">{post.content}</p>}
+
+          {images.length > 0 && (
+            <div
+              className={`post-gallery gallery-count-${Math.min(
+                images.length,
+                4
+              )}`}
+            >
+              {images.map((src, idx) => (
+                <button
+                  key={`${post.id}-photo-${idx}`}
+                  type="button"
+                  className="post-gallery-item"
+                  onClick={() =>
+                    onOpenLightbox?.({
+                      images,
+                      index: idx,
+                      caption: post.content
+                        ? `${authorProfile.name}: ${post.content}`
+                        : `Ảnh của ${authorProfile.name}`
+                    })
+                  }
+                  aria-label={`Phóng to ảnh ${idx + 1}`}
+                >
+                  <img
+                    src={src}
+                    alt={
+                      post.content
+                        ? `${post.content.slice(0, 60)} (${idx + 1})`
+                        : `Hình ảnh ${idx + 1}`
+                    }
+                    loading="lazy"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       <div className="post-actions">
@@ -253,38 +385,62 @@ function PostCard({
       {showComments && (
         <div className="comments-box">
           {comments.length === 0 ? (
-            <p className="comments-empty">Chưa có bình luận nào. Hãy mở lời trước nhé!</p>
+            <p className="comments-empty">
+              Chưa có bình luận nào. Hãy mở lời trước nhé!
+            </p>
           ) : (
             <ul className="comments-list">
-              {comments.map((comment) => (
-                <li key={comment.id} className="comment-item">
-                  <div className="comment-body">
-                    <div className="comment-meta">
-                      <strong>{comment.author}</strong>
-                      <span>{comment.time}</span>
+              {comments.map((comment) => {
+                const commentProfile = resolveAuthorProfile(
+                  comment.authorId,
+                  comment.author,
+                  myProfile,
+                  comment.isOwn
+                );
+                return (
+                  <li key={comment.id} className="comment-item">
+                    <Avatar
+                      name={commentProfile.name}
+                      src={commentProfile.avatar}
+                      size="xs"
+                      onClick={() => onViewAuthor?.(commentProfile)}
+                    />
+                    <div className="comment-body">
+                      <div className="comment-meta">
+                        <button
+                          type="button"
+                          className="author-name-btn comment-author-btn"
+                          onClick={() => onViewAuthor?.(commentProfile)}
+                        >
+                          {commentProfile.name}
+                        </button>
+                        <span>{comment.time}</span>
+                      </div>
+                      <p>{comment.text}</p>
                     </div>
-                    <p>{comment.text}</p>
-                  </div>
-                  {comment.isOwn && (
-                    <button
-                      type="button"
-                      className="comment-delete"
-                      onClick={() => onDeleteComment(post.id, comment.id)}
-                      title="Xóa bình luận của bạn"
-                      aria-label="Xóa bình luận"
-                    >
-                      ×
-                    </button>
-                  )}
-                </li>
-              ))}
+                    {comment.isOwn && (
+                      <button
+                        type="button"
+                        className="comment-delete"
+                        onClick={() => onDeleteComment(post.id, comment.id)}
+                        title="Xóa bình luận của bạn"
+                        aria-label="Xóa bình luận"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
 
           <form className="comment-form" onSubmit={handleCommentSubmit}>
             <input
               type="text"
-              placeholder={`Bình luận với tên "${currentUser?.trim() || "Thành viên lớp"}"...`}
+              placeholder={`Bình luận với tên "${
+                myProfile?.name?.trim() || "Thành viên lớp"
+              }"...`}
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
               maxLength={200}
